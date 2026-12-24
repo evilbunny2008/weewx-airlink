@@ -2264,8 +2264,7 @@ class TestInstallerConfig(unittest.TestCase):
     @classmethod
     def install_module(cls):
         """install.py, loaded rather than scraped: the stanza is built by
-        running the file, since the CONFIG text is parsed by ConfigObj at
-        import."""
+        running the file."""
         return load_install_module('airlink_install')
 
     @classmethod
@@ -2289,189 +2288,17 @@ class TestInstallerConfig(unittest.TestCase):
         report = self.installer_config()['StdReport']['AirLinkReport']
         self.assertTrue(weeutil.weeutil.to_bool(report['enable']))
 
-    SOURCE_SECTIONS = ['Proxy1', 'Proxy2', 'Sensor1', 'Sensor2']
-
-    # A commented-out assignment: '#timeout = 1', never a prose comment,
-    # which always has a space after the '#'.
-    COMMENTED_OPTION_RE = re.compile(r'^(\s*)#(\w+)\s*=\s*(.+?)\s*$')
-    SECTION_RE = re.compile(r'^\s*(\[+)([^\]]+)\]+\s*$')
-
-    @classmethod
-    def commented_options(cls):
-        """install.py's commented-out assignments, as {section: {option:
-        value}} -- the source section's own name for each.  Read out of
-        CONFIG as text because a commented-out option is by definition
-        absent from the parsed object."""
-        found = {}
-        section = None
-        for line in cls.install_module().CONFIG.splitlines():
-            header = cls.SECTION_RE.match(line)
-            if header:
-                section = header.group(2).strip()
-                continue
-            option = cls.COMMENTED_OPTION_RE.match(line)
-            if option:
-                found.setdefault(section, {})[option.group(2)] = option.group(3)
-        return found
-
-    def test_live_options_are_the_ones_with_no_default(self):
-        """What stays live is what the code cannot supply for itself: the
-        source on/off switches and the hostname placeholders the user has to
-        replace.  Everything with a real fallback is commented out, so it is
-        absent from the parsed stanza -- which is what lets the code's own
-        default govern.
-
-        The live keys are pinned as a COMPLETE SET, not by checking that
-        today's commented-out options are absent.  A named-absence check only
-        guards the options that already exist: a release that adds a new one
-        live -- `retries = 3` in the stanza against a `get('retries', 5)` in
-        the code -- would be the very drift this scheme exists to prevent,
-        and would sail past a test that only looks for port and timeout.
-        Adding a live key here has to be a deliberate act that edits this
-        test.
-
-        Values are compared through to_bool because a ConfigObj stanza yields
-        strings where a plain dict yields bools, and airlink.py coerces on
-        read."""
+    def test_the_airlink_stanza(self):
+        """The stanza is kept short: extra_verbose and a single sensor.  Its
+        values are the defaults airlink.py uses when an option is absent."""
         airlink = self.installer_config()['AirLink']
-        # [AirLink] itself carries no scalars: there is no poll option here
-        # (the poll interval is hardcoded at 5 seconds).  .scalars is
-        # ConfigObj's list of a section's non-section keys, so these are
-        # complete sets, not spot checks.
-        self.assertEqual(airlink.scalars, [])
-        for name in self.SOURCE_SECTIONS:
-            source = airlink[name]
-            self.assertEqual(sorted(source.scalars), ['enable', 'hostname'],
-                             name)
-            # Sensor1 is on so that a fresh install works with no proxy.
-            self.assertEqual(weeutil.weeutil.to_bool(source['enable']),
-                             name == 'Sensor1', name)
-        self.assertEqual(airlink['Proxy1']['hostname'], 'proxy1')
-        self.assertEqual(airlink['Proxy2']['hostname'], 'proxy2')
-        self.assertEqual(airlink['Sensor1']['hostname'], 'airlink')
-        self.assertEqual(airlink['Sensor2']['hostname'], 'airlink2')
-
-    def test_placeholder_hostnames_are_marked_as_placeholders(self):
-        """Every hostname carries a PLACEHOLDER -- comment.  Three kinds of
-        line share the stanza and the user has to tell them apart at a
-        glance: a commented-out assignment (the value the extension supplies,
-        uncomment only to pin it), a live setting that means what it says
-        (enable), and a live setting whose value is deliberately fake.  Only
-        the last kind breaks the extension if it is ignored, and it is the
-        one that looks most like a working setting -- 'hostname = proxy1' is
-        syntactically indistinguishable from a real answer.  The marker is
-        what the comment LEADS with rather than something buried at the end
-        of the prose.  weewx-purple and weewx-celestial mark theirs the same
-        way.
-
-        LEADS WITH is checked, not merely contains.  ConfigObj hands back
-        one block for the key, and that block opens with the commented-out
-        assignments and whatever prose introduces them -- so searching the
-        joined block would pass on
-        '# replace with the host name (PLACEHOLDER)', the very burying this
-        forbids.  The hostname's own prose is what follows the LAST
-        commented assignment in the block; its first line is what must
-        carry the marker."""
-        airlink = self.installer_config()['AirLink']
-        for name in self.SOURCE_SECTIONS:
-            # ConfigObj hands back the comment block attached to the key.
-            block = [line.strip()
-                     for line in airlink[name].comments['hostname']]
-            assignments = [i for i, line in enumerate(block)
-                           if self.COMMENTED_OPTION_RE.match(line)]
-            self.assertTrue(assignments,
-                            '%s: no commented assignment precedes hostname, '
-                            'so this test is reading the wrong block' % name)
-            prose = [line for line in block[assignments[-1] + 1:]
-                     if line.startswith('# ')]
-            self.assertTrue(prose, '%s: hostname carries no comment' % name)
-            self.assertIn('PLACEHOLDER', prose[0], name)
-
-    def test_commented_options_match_the_code_defaults(self):
-        """The drift guard.  A commented-out option shows the user the value
-        that will actually be used, so it must equal the fallback airlink.py
-        applies when the key is absent -- and nothing but airlink.py governs
-        it once the installer stops writing it live.
-
-        WHICH SIDE MOVES WHEN THIS FAILS IS A JUDGEMENT, NOT A FORMALITY.
-        Do not make it pass by editing the commented-out assignment to match
-        the code.  While the option was written live, the installer's value
-        is what every fresh install has actually been running and the code's
-        fallback was never reached, so editing the assignment down to the
-        fallback turns the test green while silently changing what new
-        stations get.  Moving the fallback to match the installer is usually
-        what preserves behavior; moving the assignment is a deliberate change
-        of default and belongs in changes.md.  Existing stations are
-        unaffected either way -- their weewx.conf already carries the value
-        the installer wrote, and an upgrade never rewrites it.
-
-        This is how the sensor timeout was settled: install.py had shown 2
-        since the 2020 checkin while Source fell back to 10, so the fallback
-        moved to 2.  weewx-purple hit the same drift the other way round
-        (installer 15, fallback 10) and moved its fallback to 15."""
-        commented = self.commented_options()
-        for name in self.SOURCE_SECTIONS:
-            options = dict(commented[name])
-            source = Source({name: {}}, name, name.startswith('Proxy'))
-            self.assertEqual(weeutil.weeutil.to_int(options.pop('port')),
-                             source.port, name)
-            self.assertEqual(weeutil.weeutil.to_int(options.pop('timeout')),
-                             source.timeout, name)
-            # Anything else commented out here is a default nothing checks.
-            self.assertEqual(options, {}, name)
-        # And nothing else is commented out, but for extra_verbose.
-        elsewhere = {}
-        for name, options in commented.items():
-            if name not in self.SOURCE_SECTIONS:
-                elsewhere.update(options)
-        self.assertEqual(elsewhere, {'extra_verbose': 'true'})
-
-    def test_the_stanza_is_commented(self):
-        """The point of building the stanza from weewx.conf text rather than a
-        dict: a fresh weewx.conf gets lines saying what each option is and
-        which values are placeholders."""
-        config = self.installer_config()
-        self.assertTrue(config['AirLink'].comments['Proxy1'],
-                        'the Proxy1 section ships with no comment')
-        self.assertTrue(config['AirLink']['Sensor1'].comments['hostname'],
-                        'the hostname placeholder ships with no comment')
-
-    def test_merged_stanza_keeps_comments_in_their_own_section(self):
-        """The placement rule, checked through the real merge.  ConfigObj
-        attaches a comment block to the NEXT key, so a commented-out option
-        that is last in its section attaches to the section that follows and
-        is written out at the PARENT's indentation, where it reads as an
-        option of the parent rather than of the block it documents.  Every
-        source section therefore ends with a live key (hostname).  This
-        merges the stanza the way weectl does -- weeutil.config's
-        conditional_merge, which transfers comments along with the keys it
-        creates -- and checks that every commented-out assignment lands
-        indented with the section it belongs to."""
-        # A weewx.conf with no [AirLink] yet.  Parsed from text rather than
-        # built empty: ConfigObj takes its indent_type from what it read, and
-        # a config that was never read indents nothing at all.
-        merged = configobj.ConfigObj(io.StringIO(
-            '[Station]\n    location = home\n'))
-        weeutil.config.conditional_merge(merged, self.installer_config())
-        out = io.BytesIO()
-        merged.write(out)
-
-        depth = 0
-        seen = 0
-        for line in out.getvalue().decode('utf-8').splitlines():
-            header = self.SECTION_RE.match(line)
-            if header:
-                depth = len(header.group(1))
-                continue
-            option = self.COMMENTED_OPTION_RE.match(line)
-            if option:
-                seen += 1
-                self.assertEqual(len(option.group(1)), 4 * depth,
-                                 'wrong indentation, so it merged outside its '
-                                 'section: %r' % line)
-        # extra_verbose, and port and timeout in each of the four source
-        # sections.
-        self.assertEqual(seen, 1 + 2 * len(self.SOURCE_SECTIONS))
+        self.assertEqual(airlink, {
+            'extra_verbose': True,
+            'Sensor1': {'enable': True, 'hostname': 'airlink',
+                        'port': '80', 'timeout': '2'}})
+        source = Source({'Sensor1': {}}, 'Sensor1', False)
+        self.assertEqual(int(airlink['Sensor1']['port']), source.port)
+        self.assertEqual(int(airlink['Sensor1']['timeout']), source.timeout)
 
     # '## 4.0.1 (in development)' or '## 4.0 08/28/2026' -- changes.md's
     # release headings, the only lines in the file shaped like one.

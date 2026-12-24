@@ -287,41 +287,31 @@ If in doubt, skip it and query the AirLink sensor directly.
 
 ## Configuration
 
+The install adds this to weewx.conf:
+
 ```
 [AirLink]
-    #extra_verbose = true
-    [[Proxy1]]
-        enable = false
-        # The port airlink-proxy listens on
-        #port = 8040
-        # http timeout (seconds)
-        #timeout = 1
-        # PLACEHOLDER -- replace with the host name or IP address of the
-        # machine running the first airlink-proxy
-        hostname = proxy1
+    extra_verbose = True
     [[Sensor1]]
-        enable = true
-        #port = 80
-        #timeout = 2
-        # PLACEHOLDER -- replace with the host name or IP address of the
-        # first sensor
+        enable = True
         hostname = airlink
-    [[Sensor2]]
-        enable = false
-        #port = 80
-        #timeout = 2
-        hostname = airlink2
+        port = 80
+        timeout = 2
 ```
 
-The options the install writes commented out are the ones weewx-airlink
-supplies for itself.  Leave one commented and the extension's own value
-governs, including a better one a later release might bring; uncomment it to
-pin this station to the value shown.  `hostname` is written live because
-there is nothing to fall back on -- it is the one you have to replace with
-your own.  `enable` is written live for a different reason: `Sensor1` ships
-enabled so that a fresh install works with no proxy, and that is not what an
-absent `enable` means.  Leave `enable` out of a section and that source is
-simply off.
+Replace `hostname` with the host name or IP address of your AirLink.  To use
+more sensors, or an airlink-proxy, add sections for them:
+
+```
+    [[Sensor2]]
+        enable = True
+        hostname = airlink2
+    [[Proxy1]]
+        enable = True
+        hostname = proxy1
+```
+
+Leave `enable` out of a section and that source is off.
 
 | Option     | Default          | Meaning                                |
 |------------|------------------|----------------------------------------|
